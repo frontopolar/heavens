@@ -18,7 +18,11 @@ if [[ ! -s $key || ${1:-} == --token ]]; then
     install -d -m 700 /etc/credstore.encrypted
     read -rsp "Discord bot token (hidden): " token
     echo
-    [[ -n $token && $token != *[[:space:]]* ]] || { echo "Invalid token." >&2; exit 1; }
+    if [[ ! $token =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$ ]]; then
+        unset token
+        echo "Expected the bot token from Discord Developer Portal > Bot > Reset Token. Check that you copied the entire token. No credentials changed." >&2
+        exit 1
+    fi
     tmp=$(mktemp /etc/credstore.encrypted/.apod.XXXXXXXX)
     trap 'rm -f -- "$tmp"' EXIT
     printf '%s' "$token" | systemd-creds encrypt --with-key=host --name=apod.discord_token - - > "$tmp"
@@ -32,5 +36,6 @@ sed -e "s|__DIR__|$dir|g" -e "s|__USER__|$owner|g" -e "s|__GROUP__|$group|g" \
     systemd/apod.service > /etc/systemd/system/apod.service
 systemctl daemon-reload
 systemctl enable apod.service
+if systemctl is-failed --quiet apod.service; then systemctl reset-failed apod.service; fi
 systemctl restart apod.service
 echo "Started apod. Check the connection with journalctl -u apod -n 15 --no-pager."
