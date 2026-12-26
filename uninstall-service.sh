@@ -4,4 +4,4 @@ set -eu
 systemctl disable --now apod.service
 rm -f /etc/systemd/system/apod.service
 systemctl daemon-reload
-echo "Removed apod.service. Kept settings, encrypted token and last-post."
+echo "Removed apod.service. Kept the server database and encrypted token."

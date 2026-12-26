@@ -1,16 +1,20 @@
-# apod
+# Heavens
 
-NASA's Astronomy Picture of the Day in Discord. One server, one daily channel.
+NASA's Astronomy Picture of the Day in Discord. Each server has its own schedule. Any member who can use the commands can change it.
 
-- `/apod` posts the latest entry in the channel where you ask.
-- `/apod date:2014-09-18` looks up a date in the archive, starting at 1995-06-16.
-- The daily post uses your configured local date and time. Click the title for the original page, including videos.
+- `/daily` starts daily posts in the current channel. The first schedule defaults to 08:00 America/Chicago.
+- `/daily time:09:30 timezone:Europe/Paris` changes the time and channel. Use 24-hour time and an IANA time zone. Omitted options keep their previous values.
+- `/daily-status` shows the schedule and whether the inviter has been recorded.
+- `/daily-off` stops daily posts for this server.
+- `/apod` posts the latest entry here. Try `/apod date:2014-09-18` for an archive entry. The archive starts at 1995-06-16.
+
+Schedule replies are private. Pictures are posted in the channel. Click a title to open the original page, including videos. If the scheduled time has already passed, the bot tries to post today's entry when enabled or restarted. It retries failed daily posts after five minutes and skips dates already posted in that server. Manual lookups leave the schedule alone.
 
 Uses NASA's [public feed](https://api.nasa.gov/assets/files/apod/APOD-APIs-and-RSS-info.pdf). No NASA key required. Media credits belong to the original contributors. See [APOD's usage notes](https://science.nasa.gov/apod/apod-faq/).
 
 ## Build
 
-Use a 64-bit Linux system with GCC, GNU make, pkg-config, Concord 2.4.0, libcurl and cJSON. On Debian, install the development packages for each library. Our [Concord package](https://github.com/frontopolar/concord-debian) provides `libdiscord-dev`.
+Use a 64-bit Linux system with GCC, GNU make, pkg-config, Concord 2.4.0, libcurl, cJSON, SQLite 3 and tzdata. On Debian, install the development packages for each library. Our [Concord package](https://github.com/frontopolar/concord-debian) provides `libdiscord-dev`.
 
 ```sh
 make test
@@ -24,11 +28,15 @@ Preview prints a NASA entry without connecting to Discord. The debug build uses 
 ## Discord
 
 1. Create a dedicated application in the [Discord developer portal](https://discord.com/developers/applications). Keep the interactions endpoint blank. No privileged intents are needed.
-2. Under Installation, enable Guild Install and select the `bot` and `applications.commands` scopes. Allow View Channels, Send Messages and Embed Links. Use the install link to add it to your server.
-3. Enable Developer Mode in Discord under Advanced, then copy the ID of the daily text channel. Check the channel permissions too.
-4. In the developer portal, open Bot and get the bot token. Paste it only into the installer's hidden prompt. Anyone who has it can run the bot.
+2. Under Installation, enable Guild Install and select the `bot` and `applications.commands` scopes. Allow View Channels, Send Messages and Embed Links in the daily channel. Add View Audit Log for inviter tracking. Use the install link to add it to your server.
+3. Open Bot in the developer portal and copy the bot token. Paste it only into the installer's hidden prompt.
+4. Once online, run `/daily` in the desired channel. The bot registers server-only commands globally and needs no server or channel IDs on the host.
 
-The bot looks up the server from the channel ID and registers the command there. Use Discord's integration settings to control who can run it and where.
+## Inviter tracking
+
+When a server connects, Heavens looks for its own bot addition in [Discord's audit log](https://docs.discord.com/developers/resources/audit-log). It stores the user ID from the first verified match for each server. Changing the schedule, disabling posts or rejoining the server preserves that ID. It currently grants no special permissions.
+
+Discord keeps these records for 45 days. If the invite lacked View Audit Log, temporarily grant that permission to the bot and run `/daily-status`. Check again after 10 seconds. Once it says the inviter was recorded, you can remove the permission. If the record is missing, the inviter stays unknown and all commands still work.
 
 ## Run it as a service
 
@@ -38,17 +46,12 @@ Use a checkout owned by the unprivileged account that will run the bot. Run the 
 sudo bash install-service.sh
 ```
 
-Enter the channel ID, local time in 24-hour HH:MM format, time zone and bot token. Press Enter at the time and zone prompts for 08:00 America/Chicago. The installer enables the service at boot and starts it immediately.
-
-If the time has already passed, the bot tries to post today's entry on startup. It retries failed daily lookups and sends after five minutes. On success it saves the date in `/var/lib/apod/last-post` so ordinary restarts skip that day. Manual lookups leave the schedule alone.
-
-Settings live in `/etc/apod.conf`. The token is encrypted for this host at `/etc/credstore.encrypted/apod.discord_token` and passed via systemd credentials.
+The installer prompts for the token once, starts the service and enables it on boot. The encrypted credential lives at `/etc/credstore.encrypted/apod.discord_token`. SQLite stores the server ID, inviter ID when known, daily channel, time, time zone and last successful daily date in `/var/lib/apod/servers.sqlite3`.
 
 ```sh
 sudo systemctl status apod
 sudo journalctl -u apod -f
-sudo bash install-service.sh --configure  # change channel, time or zone
-sudo bash install-service.sh --token      # replace a rotated token
-git pull --ff-only && sudo bash install-service.sh
-sudo bash uninstall-service.sh           # remove the service, keep data and settings
+sudo bash install-service.sh --token    # replace a rotated token
+sudo bash install-service.sh            # rebuild and restart after an update
+sudo bash uninstall-service.sh          # remove the service, keep data and token
 ```

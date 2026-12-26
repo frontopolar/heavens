@@ -1,5 +1,4 @@
 /build/
-/last-post
-/last-post.tmp
+/servers.sqlite3*
 .env
 /apod.discord_token

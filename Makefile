@@ -2,7 +2,7 @@ NAME = apod
 
 CC     = gcc
 CFLAGS = -ansi -pedantic-errors -Wall -Wextra -Werror -Wshadow -Wconversion -Wstrict-prototypes -Wmissing-prototypes
-PKGS = concord libcurl libcjson
+PKGS = concord libcurl libcjson sqlite3
 CFLAGS += -D_POSIX_C_SOURCE=200809L $(shell pkg-config --cflags $(PKGS))
 LDLIBS = $(shell pkg-config --libs $(PKGS))
 

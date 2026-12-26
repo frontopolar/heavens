@@ -1,13 +1,12 @@
 #include "apod.h"
+#include "server.h"
 
 #include <concord/discord.h>
 #include <cjson/cJSON.h>
-#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 struct request
 {
@@ -20,10 +19,11 @@ struct request
 /* All callbacks run on Concord's event loop. Slot zero is reserved for the daily post. */
 static struct request        jobs[5];
 static CURLM*                transfers;
-static u64snowflake          guild, channel, application;
-static int                   minute, ready, sending;
-static time_t                retry;
-static char                  last[11];
+static u64snowflake          application;
+static struct server*        daily;
+static unsigned int          revision;
+static int                   ready, sending;
+static time_t                check_at;
 static volatile sig_atomic_t stopping;
 
 static void stop(int sig)
@@ -32,32 +32,15 @@ static void stop(int sig)
     stopping = 1;
 }
 
-static int read_last(void)
-{
-    FILE* fp = fopen("last-post", "r");
-    if (!fp) return errno == ENOENT;
-    if (!fgets(last, sizeof last, fp)) last[0] = '\0';
-    (void)fclose(fp);
-    return valid_date(last);
-}
-
 static void posted(struct discord* client, struct discord_response* response, const struct discord_message* message)
 {
-    FILE* fp;
-    int   ok;
     (void)client;
     (void)response;
     (void)message;
-    memcpy(last, jobs[0].date, sizeof last);
+    memcpy(daily->config.last, jobs[0].date, sizeof daily->config.last);
     sending = 0;
-    (void)fprintf(stderr, "posted %s\n", last);
-    fp = fopen("last-post.tmp", "w");
-    if (fp)
-    {
-        ok = fprintf(fp, "%s\n", last) == 11 && fflush(fp) == 0 && fsync(fileno(fp)) == 0;
-        if (fclose(fp) == 0 && ok && rename("last-post.tmp", "last-post") == 0) return;
-    }
-    (void)fprintf(stderr, "could not save last-post, check state directory permissions\n");
+    if (!save_settings(&daily->config))
+        (void)fprintf(stderr, "could not save daily post date\n");
 }
 
 static void post_failed(struct discord* client, struct discord_response* response)
@@ -65,7 +48,7 @@ static void post_failed(struct discord* client, struct discord_response* respons
     (void)client;
     (void)response;
     sending = 0;
-    retry = time(NULL) + 300;
+    if (daily->revision == revision) daily->retry = time(NULL) + 300;
     (void)fprintf(stderr, "daily post failed, retrying in five minutes\n");
 }
 
@@ -105,10 +88,14 @@ static void deliver(struct discord* client, struct request* job, struct picture*
         if (discord_edit_original_interaction_response(client, application, job->token, &edit, NULL) != CCORD_OK)
             (void)fprintf(stderr, "could not answer /apod\n");
     }
+    else if (!daily->active || daily->revision != revision)
+    {
+        return;
+    }
     else if (error)
     {
         (void)fprintf(stderr, "daily lookup: %s\n", error);
-        retry = time(NULL) + 300;
+        daily->retry = time(NULL) + 300;
     }
     else
     {
@@ -118,7 +105,7 @@ static void deliver(struct discord* client, struct request* job, struct picture*
         result.done = posted;
         result.fail = post_failed;
         sending = 1;
-        if (discord_create_message(client, channel, &msg, &result) != CCORD_OK)
+        if (discord_create_message(client, daily->config.channel, &msg, &result) != CCORD_OK)
             post_failed(client, NULL);
     }
 }
@@ -144,19 +131,26 @@ static void start(struct discord* client, struct request* job)
 
 static void tick(struct discord* client, struct discord_timer* timer)
 {
-    time_t    now = time(NULL);
-    struct tm local;
-    int       running, left;
-    CURLMsg*  msg;
+    time_t   now = time(NULL);
+    int      running, left;
+    CURLMsg* msg;
     (void)timer;
     if (stopping)
     {
         discord_shutdown(client);
         return;
     }
-    if (ready && !sending && !jobs[0].curl && now >= retry && localtime_r(&now, &local) &&
-        post_due(&local, minute, last, jobs[0].date))
-        start(client, &jobs[0]);
+    if (ready && !sending && !jobs[0].curl && now >= check_at)
+    {
+        daily = next_daily(now, jobs[0].date);
+        if (daily)
+        {
+            revision = daily->revision;
+            start(client, &jobs[0]);
+        }
+        else
+            check_at = now + 10;
+    }
 
     if (curl_multi_perform(transfers, &running) != CURLM_OK)
     {
@@ -209,8 +203,18 @@ static void command(struct discord* client, const struct discord_interaction* ev
     size_t                                  i;
     char                                    date[11] = "";
 
-    if (event->guild_id != guild || event->type != DISCORD_INTERACTION_APPLICATION_COMMAND ||
-        !event->data || !event->data->name || strcmp(event->data->name, "apod") != 0) return;
+    if (!event->guild_id || event->type != DISCORD_INTERACTION_APPLICATION_COMMAND ||
+        !event->data || !event->data->name) return;
+    if (strcmp(event->data->name, "apod") != 0)
+    {
+        char text[512];
+        if (configure(client, event, text, sizeof text))
+        {
+            reply(client, event, text);
+            check_at = 0;
+        }
+        return;
+    }
 
     if (event->data->options && event->data->options->size)
     {
@@ -243,42 +247,12 @@ static void command(struct discord* client, const struct discord_interaction* ev
     reply(client, event, "All APOD lookups are busy. Try again shortly.");
 }
 
-static int register_command(struct discord* client)
-{
-    struct discord_channel                          target = { 0 };
-    struct discord_ret_channel                      lookup = { 0 };
-    struct discord_create_guild_application_command cmd = { 0 };
-    struct discord_application_command_option       option;
-    struct discord_application_command_options      options = { 0 };
-    struct discord_ret_application_command          ret = { 0 };
-
-    lookup.sync = &target;
-    if (discord_get_channel(client, channel, &lookup) != CCORD_OK) return 0;
-    guild = target.guild_id;
-    discord_channel_cleanup(&target);
-    if (!guild) return 0;
-    application = discord_get_self(client)->id;
-    memset(&option, 0, sizeof option);
-    option.type = DISCORD_APPLICATION_OPTION_STRING;
-    option.name = "date";
-    option.description = "YYYY-MM-DD (omit for the latest picture)";
-    options.size = 1;
-    options.array = &option;
-    cmd.type = DISCORD_APPLICATION_CHAT_INPUT;
-    cmd.name = "apod";
-    cmd.description = "NASA Astronomy Picture of the Day";
-    cmd.options = &options;
-    cmd.default_permission = 1;
-    ret.sync = DISCORD_SYNC_FLAG;
-    return discord_create_guild_application_command(client, application, guild, &cmd, &ret) == CCORD_OK;
-}
-
 static void connected(struct discord* client, const struct discord_ready* event)
 {
     (void)client;
     (void)event;
     ready = 1;
-    (void)fprintf(stderr, "connected, /apod ready\n");
+    (void)fprintf(stderr, "connected, commands ready\n");
 }
 
 static int preview(const char* date)
@@ -328,33 +302,25 @@ static int run(void)
 {
     struct discord* client;
     size_t          i;
-    const char*     id = getenv("APOD_CHANNEL");
-    const char*     clock = getenv("APOD_TIME");
     int             result = 1;
 
-    minute = minute_of_day(clock);
-    if (!id || !*id || strspn(id, "0123456789") != strlen(id) || minute < 0)
+    if (!open_settings("servers.sqlite3"))
     {
-        (void)fprintf(stderr, "set APOD_CHANNEL to a channel ID and APOD_TIME to HH:MM\n");
-        return 1;
-    }
-    errno = 0;
-    channel = strtoul(id, NULL, 10);
-    if (!channel || errno == ERANGE) return 1;
-    if (!read_last() || access(".", W_OK) != 0)
-    {
-        (void)fprintf(stderr, "check the state directory and last-post\n");
+        (void)fprintf(stderr, "could not open server settings\n");
         return 1;
     }
     client = login();
     if (!client)
     {
+        close_settings();
         (void)fprintf(stderr, "could not load the Discord credential\n");
         return 1;
     }
-    if (!register_command(client))
+    application = discord_get_self(client)->id;
+    if (!application || !register_commands(client, application))
     {
-        (void)fprintf(stderr, "check the channel ID and bot permissions\n");
+        close_settings();
+        (void)fprintf(stderr, "could not register Discord commands\n");
         discord_cleanup(client);
         return 1;
     }
@@ -364,7 +330,10 @@ static int run(void)
     {
         (void)signal(SIGTERM, stop);
         (void)signal(SIGINT, stop);
+        discord_add_intents(client, DISCORD_GATEWAY_GUILDS);
         discord_set_on_ready(client, connected);
+        discord_set_on_guild_create(client, joined);
+        discord_set_on_guild_delete(client, left);
         discord_set_on_interaction_create(client, command);
         discord_timer_interval(client, tick, NULL, NULL, 100, 200, -1);
         discord_run(client);
@@ -382,6 +351,8 @@ static int run(void)
         curl_multi_cleanup(transfers);
     }
     discord_cleanup(client);
+    forget_servers();
+    close_settings();
     return result;
 }
 
