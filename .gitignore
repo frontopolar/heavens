@@ -1,4 +1,18 @@
+# Local builds and diagnostics
 /build/
-/servers.sqlite3*
+*.log
+/core
+/core.[0-9]*
+
+# Credentials and local configuration
 .env
-/apod.discord_token
+.env.*
+!.env.example
+apod.discord_token*
+/apod.conf
+/.apod.*
+
+# Server data, SQLite journals and backups
+servers.sqlite3*
+/last-post
+/last-post.tmp
