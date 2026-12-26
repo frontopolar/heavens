@@ -1,0 +1,5 @@
+/build/
+/last-post
+/last-post.tmp
+.env
+/apod.discord_token

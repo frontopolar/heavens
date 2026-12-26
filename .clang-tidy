@@ -1,0 +1,9 @@
+# bug finding checks only, nothing that argues about style
+Checks: >
+  -*,
+  clang-analyzer-*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  cert-err33-c,
+  portability-*
+WarningsAsErrors: '*'

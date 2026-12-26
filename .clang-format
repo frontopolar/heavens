@@ -1,0 +1,23 @@
+# braces on their own lines, 4 spaces, no line length limit,
+# and short one line guards like `if (x) return;` stay on one line
+BasedOnStyle: LLVM
+Language: Cpp
+IndentWidth: 4
+ColumnLimit: 0
+BreakBeforeBraces: Allman
+PointerAlignment: Left
+IndentCaseLabels: true
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+AllowShortFunctionsOnASingleLine: None
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: true
+AlignConsecutiveDeclarations:
+  Enabled: true
+  AlignFunctionDeclarations: false
+AlignConsecutiveMacros: true
+AlignTrailingComments:
+  Kind: Leave
+Cpp11BracedListStyle: false
+SortIncludes: Never
+MaxEmptyLinesToKeep: 1
