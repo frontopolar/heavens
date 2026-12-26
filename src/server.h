@@ -16,6 +16,7 @@ struct server
     int             looking;
 };
 
+int request_accepted(CCORDcode code);
 void joined(struct discord* client, const struct discord_guild* event);
 void left(struct discord* client, const struct discord_guild* event);
 void forget_servers(void);

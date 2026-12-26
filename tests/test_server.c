@@ -24,7 +24,7 @@ CCORDcode discord_get_guild_audit_log(struct discord* client, u64snowflake guild
     CHECK(params->limit == 100);
     requested = guild;
     pending = *ret;
-    return CCORD_OK;
+    return CCORD_PENDING;
 }
 
 static void respond(int permitted)

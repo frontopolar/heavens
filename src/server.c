@@ -8,6 +8,12 @@
 
 static struct server* servers;
 
+/* Concord returns PENDING while its event loop owns a queued request. */
+int request_accepted(CCORDcode code)
+{
+    return code == CCORD_PENDING || code == CCORD_OK;
+}
+
 static struct server* find_server(uint64_t guild)
 {
     struct server* s;
@@ -89,7 +95,7 @@ static void lookup(struct discord* client, struct server* s, uint64_t before)
     s->before = before;
     s->looking = 1;
     s->audit_after = now + 10;
-    if (discord_get_guild_audit_log(client, s->config.guild, &params, &ret) != CCORD_OK)
+    if (!request_accepted(discord_get_guild_audit_log(client, s->config.guild, &params, &ret)))
         s->looking = 0;
 }
 

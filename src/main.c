@@ -52,6 +52,20 @@ static void post_failed(struct discord* client, struct discord_response* respons
     (void)fprintf(stderr, "daily post failed, retrying in five minutes\n");
 }
 
+static void answered(struct discord* client, struct discord_response* response, const struct discord_interaction_response* data)
+{
+    (void)client;
+    (void)response;
+    (void)data;
+    (void)fprintf(stderr, "answered /apod\n");
+}
+
+static void reply_failed(struct discord* client, struct discord_response* response)
+{
+    (void)client;
+    (void)fprintf(stderr, "Discord reply failed (code %d)\n", (int)response->code);
+}
+
 static void deliver(struct discord* client, struct request* job, struct picture* p, const char* error)
 {
     struct discord_embed        embed = { 0 };
@@ -81,11 +95,14 @@ static void deliver(struct discord* client, struct request* job, struct picture*
     if (job != &jobs[0])
     {
         struct discord_edit_original_interaction_response edit = { 0 };
+        struct discord_ret_interaction_response           result = { 0 };
+        result.done = answered;
+        result.fail = reply_failed;
         if (error)
             edit.content = (char*)error;
         else
             edit.embeds = &embeds;
-        if (discord_edit_original_interaction_response(client, application, job->token, &edit, NULL) != CCORD_OK)
+        if (!request_accepted(discord_edit_original_interaction_response(client, application, job->token, &edit, &result)))
             (void)fprintf(stderr, "could not answer /apod\n");
     }
     else if (!daily->active || daily->revision != revision)
@@ -105,7 +122,7 @@ static void deliver(struct discord* client, struct request* job, struct picture*
         result.done = posted;
         result.fail = post_failed;
         sending = 1;
-        if (discord_create_message(client, daily->config.channel, &msg, &result) != CCORD_OK)
+        if (!request_accepted(discord_create_message(client, daily->config.channel, &msg, &result)))
             post_failed(client, NULL);
     }
 }
@@ -189,10 +206,13 @@ static void reply(struct discord* client, const struct discord_interaction* even
 {
     struct discord_interaction_callback_data data = { 0 };
     struct discord_interaction_response      response = { DISCORD_INTERACTION_CHANNEL_MESSAGE_WITH_SOURCE, NULL };
+    struct discord_ret_interaction_response  result = { 0 };
+    result.fail = reply_failed;
     response.data = &data;
     data.flags = DISCORD_MESSAGE_EPHEMERAL;
     data.content = text;
-    discord_create_interaction_response(client, event->id, event->token, &response, NULL);
+    if (!request_accepted(discord_create_interaction_response(client, event->id, event->token, &response, &result)))
+        (void)fprintf(stderr, "could not queue command reply\n");
 }
 
 static void command(struct discord* client, const struct discord_interaction* event)
@@ -240,7 +260,7 @@ static void command(struct discord* client, const struct discord_interaction* ev
         result.data = job;
         result.done = acknowledged;
         result.fail = ack_failed;
-        if (discord_create_interaction_response(client, event->id, event->token, &response, &result) != CCORD_OK)
+        if (!request_accepted(discord_create_interaction_response(client, event->id, event->token, &response, &result)))
             memset(job, 0, sizeof *job);
         return;
     }

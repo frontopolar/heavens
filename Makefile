@@ -30,11 +30,12 @@ $(BUILD)/%.o: src/%.c
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
 -include $(OBJS:.o=.d)
+-include $(TESTS:=.d)
 
 # a test links every object except main.o, so it can call anything in src
 $(BUILD)/tests/%: tests/%.c $(filter-out $(BUILD)/main.o, $(OBJS))
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -I src $(LDFLAGS) $^ -o $@ $(LDLIBS)
+	$(CC) $(CFLAGS) -MMD -MP -I src $(LDFLAGS) $< $(filter %.o,$^) -o $@ $(LDLIBS)
 
 release:
 	$(MAKE) MODE=release
