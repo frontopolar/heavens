@@ -21,11 +21,11 @@ struct body
     size_t len;
 };
 
-int valid_date(const char* date);
-int minute_of_day(const char* clock);
-int post_due(const struct tm* now, int minute, const char* last, char today[11]);
-int parse_picture(struct picture* p, const char* json, const char* date);
-CURL* fetch_picture(struct body* body, const char* date);
+int         valid_date(const char* date);
+int         minute_of_day(const char* clock);
+int         post_due(const struct tm* now, int minute, const char* last, char today[11]);
+int         parse_picture(struct picture* p, const char* json, const char* date);
+CURL*       fetch_picture(struct body* body, const char* date);
 const char* read_picture(CURL* curl, CURLcode status, struct body* body, const char* date, struct picture* p);
 
 #endif

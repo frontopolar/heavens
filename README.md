@@ -14,7 +14,7 @@ Uses NASA's [public feed](https://api.nasa.gov/assets/files/apod/APOD-APIs-and-R
 
 ## Build
 
-Use a 64-bit Linux system with GCC, GNU make, pkg-config, Concord 2.4.0, libcurl, cJSON, SQLite 3 and tzdata. On Debian, install the development packages for each library. Our [Concord package](https://github.com/frontopolar/concord-debian) provides `libdiscord-dev`.
+Use a 64-bit Linux system with a C90 compiler, GNU `make`, `pkg-config`, Concord 2.4.0, libcurl, cJSON, SQLite 3 and tzdata. On Debian, install the development packages for each library. Our [Concord package](https://github.com/frontopolar/concord-debian) provides `libdiscord-dev`.
 
 ```sh
 make test
@@ -23,7 +23,11 @@ build/release/apod --preview
 build/release/apod --preview 2014-09-18
 ```
 
-Preview prints a NASA entry without connecting to Discord. The debug build uses address and undefined behavior sanitizers. Run `make check` for formatting, lint and tests (tested with clang-format 20 and clang-tidy 19).
+Preview prints a NASA entry without connecting to Discord.
+
+Build as your normal user. `make` builds a debug binary in `build/debug/` with address and undefined behavior sanitizers. `make release` builds `build/release/apod`. Set `CC=clang` or `CC=gcc` to override `cc`. Run `make clean` when switching compilers. If the old service still runs from this checkout, migrate it before cleaning.
+
+Run `make test` for offline tests, `make fmt` to format the code and `make check` to build, check formatting, lint and test. Formatting and linting use `clang-format` and `clang-tidy`.
 
 ## Discord
 
@@ -40,18 +44,50 @@ Discord keeps these records for 45 days. If the invite lacked View Audit Log, te
 
 ## Run it as a service
 
-Use a checkout owned by the unprivileged account that will run the bot. Run the installer from that directory on a systemd host.
+Build first, then install on a systemd host with Bash and `systemd-creds`. If you used the old shell installer, follow [the migration steps](#switch-from-the-old-installer) first.
 
 ```sh
-sudo bash install-service.sh
+make release
+sudo make install-systemd
+systemctl status apod.service
+sudo journalctl -u apod.service -f
 ```
 
-The installer prompts for the token once, starts the service and enables it on boot. The encrypted credential lives at `/etc/credstore.encrypted/apod.discord_token`. SQLite stores the server ID, inviter ID when known, daily channel, time, time zone and last successful daily date in `/var/lib/apod/servers.sqlite3`.
+The first install prompts for the Discord bot token and stores it encrypted at `/etc/credstore.encrypted/apod.discord_token`. SQLite stores server settings, inviter IDs and the last successful daily post date in `/var/lib/apod/servers.sqlite3`.
+
+The installer copies the binary to `/usr/local/libexec/apod` and the unit to `/etc/systemd/system/apod.service`. It reloads systemd, enables the service at boot and starts or restarts it. The service runs under a dynamic account and can write its state in `/var/lib/apod`.
+
+### Service configuration
+
+Edit `systemd/apod.service` in the checkout. Keep the first line so the install targets recognize the unit. `Wants=` and `After=` request `network-online.target` at startup. `Restart=on-failure` retries after `15s`. Each install refreshes boot links from `WantedBy=multi-user.target`. Keep any additional boot targets in `[Install]`.
+
+Reapply unit changes with `sudo make install-systemd`. Rebuild first when the code changes.
 
 ```sh
-sudo systemctl status apod
-sudo journalctl -u apod -f
-sudo bash install-service.sh --token    # replace a rotated token
-sudo bash install-service.sh            # rebuild and restart after an update
-sudo bash uninstall-service.sh          # remove the service, keep data and token
+git pull --ff-only && make release && sudo make install-systemd
+```
+
+To replace a credential, use the hidden prompt and restart the service.
+
+```sh
+sudo bash systemd/credentials.sh --token
+sudo systemctl restart apod.service
+```
+
+`sudo make uninstall-systemd` stops and disables the service and removes the installed binary and unit. It keeps the database, encrypted credentials and systemd drop-ins. To stage files only, use `make install-systemd DESTDIR="$pkgdir"`. Both service targets skip credential setup and `systemctl` when `DESTDIR` is set.
+
+### Switch from the old installer
+
+An unmarked unit blocks installation. First use `systemctl cat apod.service` to confirm the old unit runs this checkout. Carry any custom settings into the new unit or a drop-in. Leave existing drop-ins in place.
+
+For a unit created by `install-service.sh`, build the release and stop the old service. Back up `/var/lib/apod` while it is stopped. The new dynamic account can change the directory's ownership and move the data under `/var/lib/private` while keeping the original path available to the service.
+
+```sh
+make release
+sudo systemctl disable --now apod.service
+# Back up /var/lib/apod before continuing.
+sudo mv -i /etc/systemd/system/apod.service /etc/systemd/system/apod.service.legacy
+sudo systemctl daemon-reload
+sudo make install-systemd
+systemctl status apod.service
 ```

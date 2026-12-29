@@ -12,9 +12,7 @@ AllowShortLoopsOnASingleLine: true
 AllowShortFunctionsOnASingleLine: None
 AllowShortBlocksOnASingleLine: Never
 AllowShortCaseLabelsOnASingleLine: true
-AlignConsecutiveDeclarations:
-  Enabled: true
-  AlignFunctionDeclarations: false
+AlignConsecutiveDeclarations: true
 AlignConsecutiveMacros: true
 AlignTrailingComments:
   Kind: Leave

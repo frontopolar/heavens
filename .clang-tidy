@@ -7,3 +7,5 @@ Checks: >
   cert-err33-c,
   portability-*
 WarningsAsErrors: '*'
+CheckOptions:
+  bugprone-reserved-identifier.AllowedIdentifiers: '^_POSIX_C_SOURCE$'

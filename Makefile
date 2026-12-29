@@ -1,9 +1,9 @@
 NAME = apod
 
-CC     = gcc
-CFLAGS = -ansi -pedantic-errors -Wall -Wextra -Werror -Wshadow -Wconversion -Wstrict-prototypes -Wmissing-prototypes
-PKGS = concord libcurl libcjson sqlite3
-CFLAGS += -D_POSIX_C_SOURCE=200809L $(shell pkg-config --cflags $(PKGS))
+PKGS = 'concord = 2.4.0' libcurl libcjson sqlite3
+STANDARD = -ansi
+CPPFLAGS += -D_POSIX_C_SOURCE=200809L $(shell pkg-config --cflags $(PKGS))
+CFLAGS = $(STANDARD) -pedantic-errors -Wall -Wextra -Werror -Wshadow -Wconversion -Wstrict-prototypes -Wmissing-prototypes
 LDLIBS = $(shell pkg-config --libs $(PKGS))
 
 # make is a debug build with the sanitizers on, make release is the fast one
@@ -18,24 +18,28 @@ endif
 
 BUILD = build/$(MODE)
 OBJS  = $(patsubst src/%.c, $(BUILD)/%.o, $(wildcard src/*.c))
-TESTS = $(patsubst tests/%.c, $(BUILD)/tests/%, $(wildcard tests/test_*.c))
+TESTS = $(patsubst tests/%.c, $(BUILD)/.tests/%, $(wildcard tests/test_*.c))
 FILES = $(wildcard src/*.[ch] tests/*.[ch])
 
-$(BUILD)/$(NAME): $(OBJS)
+# Removing a source changes the directory timestamp, not the remaining objects.
+$(BUILD)/$(NAME): $(OBJS) src
 	$(CC) $(LDFLAGS) $(OBJS) -o $@ $(LDLIBS)
 
-# -MMD writes a .d file next to each .o listing the headers it included
-$(BUILD)/%.o: src/%.c
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+check-deps:
+	@pkg-config --print-errors --exists $(PKGS)
 
--include $(OBJS:.o=.d)
--include $(TESTS:=.d)
+# -MMD writes a .d file next to each .o listing the headers it included
+$(BUILD)/%.o: src/%.c Makefile | check-deps
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+
+-include $(OBJS:.o=.d) $(TESTS:=.d)
 
 # a test links every object except main.o, so it can call anything in src
-$(BUILD)/tests/%: tests/%.c $(filter-out $(BUILD)/main.o, $(OBJS))
+TEST_OBJS = $(filter-out $(BUILD)/main.o, $(OBJS))
+$(BUILD)/.tests/%: tests/%.c $(TEST_OBJS) src
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -MMD -MP -I src $(LDFLAGS) $< $(filter %.o,$^) -o $@ $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -UNDEBUG -I src -MMD -MP -MF $@.d -MT $@ $(LDFLAGS) $< $(TEST_OBJS) -o $@ $(LDLIBS)
 
 release:
 	$(MAKE) MODE=release
@@ -52,13 +56,57 @@ fmt:
 check-fmt:
 	clang-format --dry-run --Werror $(FILES)
 
-lint:
-	clang-tidy --quiet $(FILES) -- -ansi -D_POSIX_C_SOURCE=200809L $(shell pkg-config --cflags $(PKGS)) -I src
+lint: check-deps
+	clang-tidy --quiet $(FILES) -- $(STANDARD) $(CPPFLAGS) -I src
 
 # everything ci would run
-check: check-fmt lint test
+check: $(BUILD)/$(NAME) check-fmt lint test
 
 clean:
 	rm -rf build
 
-.PHONY: release run test fmt check-fmt lint check clean
+.PHONY: check-deps release run test fmt check-fmt lint check clean
+
+# Build the release as your normal user before installing it system-wide.
+unit = $(NAME).service
+unitfile = $(DESTDIR)/etc/systemd/system/$(unit)
+program = /usr/local/libexec/$(NAME)
+marker = \# Managed by $(NAME) install-systemd
+
+# Avoid replacing or stopping an unrelated service with the same name.
+check-systemd-paths:
+	@if test -e "$(unitfile)" || test -e "$(DESTDIR)$(program)"; then \
+	    test -f "$(unitfile)" && grep -Fxq '$(marker)' "$(unitfile)" || \
+	        { echo "conflicting installation for $(unit)" >&2; exit 1; }; \
+	fi
+ifeq ($(DESTDIR),)
+	@if test ! -f "$(unitfile)" && systemctl cat "$(unit)" >/dev/null 2>&1; then \
+	    echo "$(unit) already exists elsewhere" >&2; exit 1; \
+	fi
+endif
+
+install-systemd: systemd/$(unit) check-systemd-paths
+	@test -x build/release/$(NAME) || { echo "run make release first" >&2; exit 1; }
+	@grep -Fxq '$(marker)' systemd/$(unit) || { echo "missing unit marker" >&2; exit 1; }
+ifeq ($(DESTDIR),)
+	@bash systemd/credentials.sh
+endif
+	install -DT -m 755 build/release/$(NAME) "$(DESTDIR)$(program)"
+	install -DT -m 644 systemd/$(unit) "$(unitfile)"
+ifeq ($(DESTDIR),)
+	systemctl daemon-reload
+	systemctl reenable $(unit)
+	if systemctl is-failed --quiet $(unit); then systemctl reset-failed $(unit); fi
+	systemctl restart $(unit)
+endif
+
+uninstall-systemd: check-systemd-paths
+ifeq ($(DESTDIR),)
+	if test -f "$(unitfile)"; then systemctl disable --now $(unit); fi
+endif
+	rm -f "$(unitfile)" "$(DESTDIR)$(program)"
+ifeq ($(DESTDIR),)
+	systemctl daemon-reload
+endif
+
+.PHONY: check-systemd-paths install-systemd uninstall-systemd
